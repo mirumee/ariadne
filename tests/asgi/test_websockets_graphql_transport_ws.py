@@ -452,8 +452,53 @@ def test_custom_websocket_connection_error_closes_connection_graphql_transport_w
 
     with client.websocket_connect("/", ["graphql-transport-ws"]) as ws:
         ws.send_json({"type": GraphQLTransportWSHandler.GQL_CONNECTION_INIT})
-        with pytest.raises(WebSocketDisconnect):
+        with pytest.raises(WebSocketDisconnect) as exc_info:
             ws.receive_json()
+
+    # 4403: Forbidden
+    assert exc_info.value.code == 4403
+    assert exc_info.value.reason == "Forbidden"
+
+
+@pytest.mark.parametrize(
+    "error_payload",
+    ["Token required", {"message": "Token required", "code": "auth_error"}],
+)
+def test_custom_websocket_connection_error_message_is_sent_as_close_reason(
+    schema, error_payload
+):
+    def on_connect(websocket, payload):
+        raise WebSocketConnectionError(error_payload)
+
+    websocket_handler = GraphQLTransportWSHandler(on_connect=on_connect)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-transport-ws"]) as ws:
+        ws.send_json({"type": GraphQLTransportWSHandler.GQL_CONNECTION_INIT})
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws.receive_json()
+
+    assert exc_info.value.code == 4403
+    assert exc_info.value.reason == "Token required"
+
+
+def test_custom_websocket_connection_error_close_reason_is_truncated(schema):
+    def on_connect(websocket, payload):
+        raise WebSocketConnectionError("ł" * 100)
+
+    websocket_handler = GraphQLTransportWSHandler(on_connect=on_connect)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-transport-ws"]) as ws:
+        ws.send_json({"type": GraphQLTransportWSHandler.GQL_CONNECTION_INIT})
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws.receive_json()
+
+    # Close frame reason can't be longer than 123 bytes
+    assert exc_info.value.code == 4403
+    assert exc_info.value.reason == "ł" * 61
 
 
 def test_custom_websocket_on_operation_is_called_graphql_transport_ws(schema):

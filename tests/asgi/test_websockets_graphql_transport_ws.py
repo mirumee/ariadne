@@ -501,6 +501,26 @@ def test_custom_websocket_connection_error_close_reason_is_truncated(schema):
     assert exc_info.value.reason == "ł" * 61
 
 
+def test_custom_websocket_connection_error_close_reason_replaces_invalid_unicode(
+    schema,
+):
+    def on_connect(websocket, payload):
+        raise WebSocketConnectionError("Token \ud800 required")
+
+    websocket_handler = GraphQLTransportWSHandler(on_connect=on_connect)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-transport-ws"]) as ws:
+        ws.send_json({"type": GraphQLTransportWSHandler.GQL_CONNECTION_INIT})
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws.receive_json()
+
+    # A lone surrogate can't be encoded as UTF-8, so it is replaced
+    assert exc_info.value.code == 4403
+    assert exc_info.value.reason == "Token ? required"
+
+
 def test_custom_websocket_on_operation_is_called_graphql_transport_ws(schema):
     def on_operation(websocket, operation):
         assert operation.name == "TestOp"

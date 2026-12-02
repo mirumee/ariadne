@@ -569,4 +569,4 @@ def get_close_reason(message: Any) -> str:
         return "Forbidden"
 
     # WebSocket close frame reason must fit in 123 bytes of UTF-8
-    return message.encode("utf-8")[:123].decode("utf-8", "ignore")
+    return message.encode("utf-8", "replace")[:123].decode("utf-8", "ignore")

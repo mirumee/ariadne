@@ -10,6 +10,7 @@ from graphql.language import OperationType
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 
+from ...exceptions import WebSocketConnectionError
 from ...graphql import parse_query, subscribe, validate_data
 from ...logger import log_error
 from ...types import (
@@ -225,6 +226,12 @@ class GraphQLTransportWSHandler(GraphQLWebsocketHandlerBase):
                 {"type": GraphQLTransportWSHandler.GQL_CONNECTION_ACK}
             )
             client_context.connection_acknowledged = True
+        except WebSocketConnectionError as error:
+            log_error(error, self.logger)
+            # 4403: Forbidden
+            await websocket.close(
+                code=4403, reason=get_close_reason(error.payload.get("message"))
+            )
         except Exception as error:
             log_error(error, self.logger)
             await websocket.close()
@@ -554,3 +561,12 @@ class GraphQLTransportWSHandler(GraphQLWebsocketHandlerBase):
             await websocket.send_json(
                 {"type": GraphQLTransportWSHandler.GQL_COMPLETE, "id": operation_id}
             )
+
+
+def get_close_reason(message: Any) -> str:
+    """Returns close reason for rejected connection, fitting in 123 bytes."""
+    if not message or not isinstance(message, str):
+        return "Forbidden"
+
+    # WebSocket close frame reason must fit in 123 bytes of UTF-8
+    return message.encode("utf-8", "replace")[:123].decode("utf-8", "ignore")

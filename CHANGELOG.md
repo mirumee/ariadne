@@ -19,6 +19,6 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 
 ### Fixed
 
-- Close `graphql-transport-ws` connection with `4403: Forbidden` code and the error message as the reason when `on_connect` raises `WebSocketConnectionError`
+- Close `graphql-transport-ws` connection with `4403: Forbidden` code and the error message as the reason when `on_connect` raises `WebSocketConnectionError`. Starlette 0.18 or later is now required, because earlier versions can't send a close reason
 
 

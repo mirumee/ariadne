@@ -644,3 +644,56 @@ def test_directive_can_be_defined_without_being_used():
         [query, union_test, type_1, type_2],
         directives={"customdirective": CustomDirective},
     )
+
+
+class RecordingDirective(SchemaDirectiveVisitor):
+    visited: list[tuple[str, dict]] = []
+
+    def visit_schema(self, schema):
+        self.visited.append(("schema", self.args))
+
+    def visit_object(self, object_):
+        self.visited.append((object_.name, self.args))
+        return object_
+
+    def visit_enum(self, enum):
+        self.visited.append((enum.name, self.args))
+        return enum
+
+
+def test_directives_on_type_extensions_are_visited():
+    type_defs = """
+        directive @record(label: String = "default") on SCHEMA | OBJECT | ENUM
+
+        type Query {
+            foo: String
+        }
+
+        extend type Query @record(label: "query") {
+            bar: String
+        }
+
+        type Other @record {
+            a: String
+        }
+
+        enum Role {
+            ADMIN
+        }
+
+        extend enum Role @record(label: "role") {
+            USER
+        }
+
+        extend schema @record(label: "schema")
+    """
+
+    RecordingDirective.visited = []
+    make_executable_schema(type_defs, directives={"record": RecordingDirective})
+
+    assert sorted(RecordingDirective.visited) == [
+        ("Other", {"label": "default"}),
+        ("Query", {"label": "query"}),
+        ("Role", {"label": "role"}),
+        ("schema", {"label": "schema"}),
+    ]

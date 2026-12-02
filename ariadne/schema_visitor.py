@@ -552,9 +552,15 @@ class SchemaDirectiveVisitor(SchemaVisitor):
             type_: VisitableSchemaType, method_name: str
         ) -> list["SchemaDirectiveVisitor"]:
             visitors: list[SchemaDirectiveVisitor] = []
-            directive_nodes = type_.ast_node.directives if type_.ast_node else None
-            if directive_nodes is None:
-                return visitors
+            #  Directives can also be applied in extensions, e.g.
+            #  `extend type Query @directive`, so visit those too.
+            ast_nodes = [type_.ast_node, *getattr(type_, "extension_ast_nodes", ())]
+            directive_nodes = [
+                directive_node
+                for ast_node in ast_nodes
+                if ast_node
+                for directive_node in ast_node.directives or ()
+            ]
 
             for directive_node in directive_nodes:
                 directive_name = directive_node.name.value

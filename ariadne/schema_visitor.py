@@ -311,6 +311,27 @@ def directive_location_to_visitor_method_name(loc: DirectiveLocation):
     return "visit_" + loc.name.lower()
 
 
+def _get_type_ast_nodes(type_: VisitableSchemaType) -> list[Any]:
+    extension_ast_nodes = getattr(type_, "extension_ast_nodes", None) or ()
+    ast_nodes = [node for node in (type_.ast_node, *extension_ast_nodes) if node]
+    if len(ast_nodes) > 1:
+        # Preserve document order within each Source (an extension can precede
+        # its base definition), with a deterministic fallback across separate
+        # documents or AST nodes without locations.
+        source_order: dict[int, int] = {}
+        ast_nodes.sort(
+            key=lambda node: (
+                (
+                    source_order.setdefault(id(node.loc.source), len(source_order)),
+                    node.loc.start,
+                )
+                if node.loc is not None
+                else (source_order.setdefault(id(node), len(source_order)), 0)
+            )
+        )
+    return ast_nodes
+
+
 class SchemaDirectiveVisitor(SchemaVisitor):
     """Base class for custom GraphQL directives.
 
@@ -554,11 +575,9 @@ class SchemaDirectiveVisitor(SchemaVisitor):
             visitors: list[SchemaDirectiveVisitor] = []
             #  Directives can also be applied in extensions, e.g.
             #  `extend type Query @directive`, so visit those too.
-            ast_nodes = [type_.ast_node, *getattr(type_, "extension_ast_nodes", ())]
             directive_nodes = [
                 directive_node
-                for ast_node in ast_nodes
-                if ast_node
+                for ast_node in _get_type_ast_nodes(type_)
                 for directive_node in ast_node.directives or ()
             ]
 

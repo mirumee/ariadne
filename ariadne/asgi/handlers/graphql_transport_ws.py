@@ -5,7 +5,7 @@ from datetime import timedelta
 from inspect import isawaitable
 from typing import Any, cast
 
-from graphql import GraphQLError
+from graphql import DocumentNode, GraphQLError
 from graphql.language import OperationType
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
@@ -15,9 +15,10 @@ from ...logger import log_error
 from ...types import (
     ExecutionResult,
     Operation,
+    SubscriptionResult,
 )
 from ...utils import get_operation_type
-from .base import GraphQLWebsocketHandlerBase
+from .base import SUBSCRIPTIONS_LIMIT_ERROR, GraphQLWebsocketHandlerBase
 
 
 class ClientContext:
@@ -334,23 +335,8 @@ class GraphQLTransportWSHandler(GraphQLWebsocketHandlerBase):
             return
 
         if operation_type == OperationType.SUBSCRIPTION:
-            if self.schema is None:
-                raise TypeError(
-                    "schema is not set, call configure method to initialize it"
-                )
-
-            success, results_producer = await subscribe(
-                self.schema,
-                data,
-                context_value=context_value,
-                root_value=self.root_value,
-                query_document=query_document,
-                query_validator=self.query_validator,
-                validation_rules=self.validation_rules,
-                debug=self.debug,
-                introspection=self.introspection,
-                logger=self.logger,
-                error_formatter=self.error_formatter,
+            success, results_producer = await self.start_subscription(
+                data, context_value, query_document, client_context
             )
         else:
             if self.http_handler is None:
@@ -416,6 +402,49 @@ class GraphQLTransportWSHandler(GraphQLWebsocketHandlerBase):
                     websocket, results_producer, operation_id, client_context
                 )
             )
+
+    async def start_subscription(
+        self,
+        data: Any,
+        context_value: Any,
+        query_document: DocumentNode,
+        client_context: ClientContext,
+    ) -> SubscriptionResult:
+        """Starts new subscription if connection's subscriptions limit allows it.
+
+        Returns `subscribe` result, or an error if the limit was reached.
+
+        # Required arguments
+
+        `data`: any data from `subscribe` message.
+
+        `context_value`: a context value for this subscription.
+
+        `query_document`: a `DocumentNode` with parsed subscription.
+
+        `client_context`: a `ClientContext` object with extra state of current
+        websocket connection.
+        """
+        if self.schema is None:
+            raise TypeError("schema is not set, call configure method to initialize it")
+
+        if self.subscriptions_limit_reached(len(client_context.operations)):
+            error = GraphQLError(SUBSCRIPTIONS_LIMIT_ERROR)
+            return False, [self.error_formatter(error, self.debug)]
+
+        return await subscribe(
+            self.schema,
+            data,
+            context_value=context_value,
+            root_value=self.root_value,
+            query_document=query_document,
+            query_validator=self.query_validator,
+            validation_rules=self.validation_rules,
+            debug=self.debug,
+            introspection=self.introspection,
+            logger=self.logger,
+            error_formatter=self.error_formatter,
+        )
 
     async def handle_websocket_invalid_type(self, websocket: WebSocket):
         """Handles unsupported or invalid websocket message.

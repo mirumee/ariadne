@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import Mock
 
 import pytest
@@ -5,8 +6,10 @@ from graphql import GraphQLError, parse
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from ariadne import SubscriptionType, make_executable_schema
 from ariadne.asgi import GraphQL
 from ariadne.asgi.handlers import GraphQLWSHandler
+from ariadne.asgi.handlers.base import SUBSCRIPTIONS_LIMIT_ERROR
 from ariadne.exceptions import WebSocketConnectionError
 
 from .websocket_utils import wait_for_condition
@@ -529,18 +532,18 @@ def test_custom_websocket_on_complete_is_called_on_stop(schema):
                 "id": "test1",
                 "payload": {
                     "operationName": "TestOp",
-                    "query": "subscription TestOp { ping }",
+                    "query": "subscription TestOp { testSlow }",
                 },
             }
         )
         response = ws.receive_json()
         assert response["type"] == GraphQLWSHandler.GQL_DATA
         assert response["id"] == "test1"
-        assert response["payload"]["data"] == {"ping": "pong"}
-        ws.send_json({"type": GraphQLWSHandler.GQL_STOP})
+        assert response["payload"]["data"] == {"testSlow": "slow"}
         assert "on_complete" not in ws.scope
-
-    assert ws.scope["on_complete"] is True
+        ws.send_json({"type": GraphQLWSHandler.GQL_STOP, "id": "test1"})
+        assert wait_for_condition(lambda: "on_complete" in ws.scope)
+        assert ws.scope["on_complete"] is True
 
 
 def test_custom_websocket_on_complete_is_called_on_terminate(
@@ -605,14 +608,14 @@ def test_custom_websocket_on_complete_is_called_on_disconnect(schema):
                 "id": "test1",
                 "payload": {
                     "operationName": "TestOp",
-                    "query": "subscription TestOp { ping }",
+                    "query": "subscription TestOp { testSlow }",
                 },
             }
         )
         response = ws.receive_json()
         assert response["type"] == GraphQLWSHandler.GQL_DATA
         assert response["id"] == "test1"
-        assert response["payload"]["data"] == {"ping": "pong"}
+        assert response["payload"]["data"] == {"testSlow": "slow"}
         assert "on_complete" not in ws.scope
 
     assert ws.scope["on_complete"] is True
@@ -841,3 +844,192 @@ def test_http_handler_not_set(client):
                     },
                 }
             )
+
+
+def receive_by_id(ws, count):
+    responses = {}
+    for _ in range(count):
+        response = ws.receive_json()
+        responses[response["id"]] = response
+    return responses
+
+
+def start_message(operation_id, query="subscription { testSlow }"):
+    return {
+        "type": GraphQLWSHandler.GQL_START,
+        "id": operation_id,
+        "payload": {"query": query},
+    }
+
+
+def test_subscriptions_over_the_limit_are_rejected(schema):
+    websocket_handler = GraphQLWSHandler(max_subscriptions_per_connection=2)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-ws"]) as ws:
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        for operation_id in ("sub1", "sub2", "sub3"):
+            ws.send_json(start_message(operation_id))
+
+        responses = receive_by_id(ws, 3)
+        assert responses["sub1"]["type"] == GraphQLWSHandler.GQL_DATA
+        assert responses["sub2"]["type"] == GraphQLWSHandler.GQL_DATA
+        assert responses["sub3"]["type"] == GraphQLWSHandler.GQL_ERROR
+        assert responses["sub3"]["payload"]["message"] == SUBSCRIPTIONS_LIMIT_ERROR
+
+        # Queries are not limited
+        ws.send_json(start_message("query1", "query { status }"))
+        response = ws.receive_json()
+        assert response["type"] == GraphQLWSHandler.GQL_DATA
+        assert response["payload"] == {"data": {"status": True}}
+
+        # Stopping a subscription frees space for new one
+        ws.send_json({"type": GraphQLWSHandler.GQL_STOP, "id": "sub1"})
+        ws.send_json(start_message("sub4"))
+        response = ws.receive_json()
+        assert response["type"] == GraphQLWSHandler.GQL_DATA
+        assert response["id"] == "sub4"
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_TERMINATE})
+
+
+def test_default_subscriptions_limit_is_100(client):
+    with client.websocket_connect("/", ["graphql-ws"]) as ws:
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        for i in range(101):
+            ws.send_json(start_message(f"sub{i}"))
+
+        responses = receive_by_id(ws, 101)
+        rejected = [
+            operation_id
+            for operation_id, response in responses.items()
+            if response["type"] == GraphQLWSHandler.GQL_ERROR
+        ]
+        assert rejected == ["sub100"]
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_TERMINATE})
+
+
+def test_subscriptions_limit_can_be_disabled(schema):
+    websocket_handler = GraphQLWSHandler(max_subscriptions_per_connection=None)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-ws"]) as ws:
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        for i in range(101):
+            ws.send_json(start_message(f"sub{i}"))
+
+        responses = receive_by_id(ws, 101)
+        assert all(
+            response["type"] == GraphQLWSHandler.GQL_DATA
+            for response in responses.values()
+        )
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_TERMINATE})
+
+
+def test_completed_subscriptions_dont_count_towards_the_limit(schema):
+    websocket_handler = GraphQLWSHandler(max_subscriptions_per_connection=1)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-ws"]) as ws:
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        for operation_id in ("sub1", "sub2", "sub3"):
+            ws.send_json(start_message(operation_id, "subscription { ping }"))
+            response = ws.receive_json()
+            assert response["type"] == GraphQLWSHandler.GQL_DATA
+            assert response["id"] == operation_id
+            response = ws.receive_json()
+            assert response["type"] == GraphQLWSHandler.GQL_COMPLETE
+            assert response["id"] == operation_id
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_TERMINATE})
+
+
+def test_custom_websocket_on_complete_is_called_when_subscription_completes(schema):
+    completed = []
+
+    def on_complete(websocket, operation):
+        completed.append(operation.id)
+
+    websocket_handler = GraphQLWSHandler(on_complete=on_complete)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-ws"]) as ws:
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        ws.send_json(start_message("sub1", "subscription { ping }"))
+        ws.receive_json()
+        response = ws.receive_json()
+        assert response["type"] == GraphQLWSHandler.GQL_COMPLETE
+        assert wait_for_condition(lambda: completed == ["sub1"])
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_TERMINATE})
+
+    assert completed == ["sub1"]
+
+
+@pytest.fixture
+def waiting_schema():
+    closed = []
+
+    async def wait_generator(*_):
+        try:
+            yield {"wait": "ready"}
+            await asyncio.sleep(3600)
+            yield {"wait": "never"}
+        finally:
+            closed.append(True)
+
+    subscription = SubscriptionType()
+    subscription.set_source("wait", wait_generator)
+    schema = make_executable_schema(
+        "type Query { _unused: Boolean } type Subscription { wait: String! }",
+        subscription,
+    )
+    return schema, closed
+
+
+def test_stop_closes_subscription_waiting_for_next_result(waiting_schema):
+    schema, closed = waiting_schema
+    app = GraphQL(schema, websocket_handler=GraphQLWSHandler())
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-ws"]) as ws:
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        ws.send_json(start_message("sub1", "subscription { wait }"))
+        ws.receive_json()
+        ws.send_json({"type": GraphQLWSHandler.GQL_STOP, "id": "sub1"})
+        assert wait_for_condition(lambda: len(closed) == 1)
+
+        # Connection is still usable after stop
+        ws.send_json(start_message("sub2", "subscription { wait }"))
+        response = ws.receive_json()
+        assert response["type"] == GraphQLWSHandler.GQL_DATA
+        assert response["id"] == "sub2"
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_TERMINATE})
+
+
+def test_start_with_id_in_use_replaces_previous_subscription(waiting_schema):
+    schema, closed = waiting_schema
+    websocket_handler = GraphQLWSHandler(max_subscriptions_per_connection=1)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-ws"]) as ws:
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        for _ in range(3):
+            ws.send_json(start_message("sub1", "subscription { wait }"))
+            response = ws.receive_json()
+            assert response["type"] == GraphQLWSHandler.GQL_DATA
+            assert response["id"] == "sub1"
+
+        assert wait_for_condition(lambda: len(closed) == 2)
+        ws.send_json({"type": GraphQLWSHandler.GQL_STOP, "id": "sub1"})
+        assert wait_for_condition(lambda: len(closed) == 3)
+        ws.send_json({"type": GraphQLWSHandler.GQL_CONNECTION_TERMINATE})

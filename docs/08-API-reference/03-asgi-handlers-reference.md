@@ -775,6 +775,36 @@ Handles `subscribe` websocket message.
 websocket connection.
 
 
+#### `start_subscription`
+
+```python
+async def start_subscription(
+    self,
+    data: Any,
+    context_value: Any,
+    query_document: DocumentNode,
+    client_context: ClientContext,
+) -> SubscriptionResult:
+    ...
+```
+
+Starts new subscription if connection's subscriptions limit allows it.
+
+Returns `subscribe` result, or an error if the limit was reached.
+
+
+##### Required arguments
+
+`data`: any data from `subscribe` message.
+
+`context_value`: a context value for this subscription.
+
+`query_document`: a `DocumentNode` with parsed subscription.
+
+`client_context`: a `ClientContext` object with extra state of current
+websocket connection.
+
+
 #### `handle_websocket_invalid_type`
 
 ```python
@@ -1076,6 +1106,54 @@ async def start_websocket_operation(
 ```
 
 
+#### `observe_operation`
+
+```python
+async def observe_operation(
+    self,
+    websocket: WebSocket,
+    operation: Operation,
+    operations: dict[str, Operation],
+) -> None:
+    ...
+```
+
+Sends operation's results to the client, then removes the operation
+from active operations once it completes on its own.
+
+
+##### Required arguments
+
+`websocket`: the `WebSocket` instance from Starlette or FastAPI.
+
+[`operation`](types-reference#operation): an [`Operation`](types-reference#operation) to observe.
+
+`operations`: a `dict` with currently active GraphQL operations.
+
+
+#### `handle_on_complete`
+
+```python
+async def handle_on_complete(
+    self,
+    websocket: WebSocket,
+    operation: Operation,
+) -> None:
+    ...
+```
+
+Handles completion of websocket operation.
+
+Calls `on_complete` callback if it was set.
+
+
+##### Required arguments
+
+`websocket`: the `WebSocket` instance from Starlette or FastAPI.
+
+[`operation`](types-reference#operation): a completed [`Operation`](types-reference#operation).
+
+
 #### `stop_websocket_operation`
 
 ```python
@@ -1145,6 +1223,7 @@ def __init__(
     on_disconnect: OnDisconnect | None = None,
     on_operation: OnOperation | None = None,
     on_complete: OnComplete | None = None,
+    max_subscriptions_per_connection: int | None = 100,
 ) -> None:
     ...
 ```
@@ -1165,8 +1244,25 @@ operation is received from websocket connection.
 `on_complete`: an [`OnComplete`](types-reference#oncomplete) callback, used when GraphQL operation
 received over the websocket connection was completed.
 
+`max_subscriptions_per_connection`: an `int` with maximum number of
+subscriptions that can be active at the same time on a single websocket
+connection. Subscriptions over this limit are rejected with an error
+message, while subscriptions already running are not affected.
+Defaults to `100`. Set to `None` to disable the limit.
+
 
 ### Methods
+
+#### `subscriptions_limit_reached`
+
+```python
+def subscriptions_limit_reached(self, active_operations: int) -> bool:
+    ...
+```
+
+Returns `True` if a connection with `active_operations` operations
+running can't start another subscription.
+
 
 #### `handle_websocket`
 

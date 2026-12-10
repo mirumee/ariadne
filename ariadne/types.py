@@ -1,3 +1,4 @@
+from asyncio import Task
 from collections.abc import (
     AsyncGenerator,
     Callable,
@@ -6,7 +7,7 @@ from collections.abc import (
     Iterator,
     Sequence,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import (
     Any,
     Protocol,
@@ -343,7 +344,7 @@ class QueryValidator(Protocol):
     `document_ast`: DocumentNode result of query parser
     `rules`: optional list of AST validation rules of type ASTValidationRule
     `max_errors`: optional maximum number of errors to return
-    `type_info`: optional type info, pending deprecation in graphql 3.3
+    `type_info`: optional type info, not supported by graphql-core 3.3
 
     Validator is required to return `List[GraphQLError]` which should be empty
     if there were no errors found
@@ -478,6 +479,7 @@ class Operation:
     id: str
     name: str | None
     generator: AsyncGenerator
+    task: Task | None = field(default=None, repr=False, compare=False)
 
 
 """Type of `on_connect` option of GraphQL websocket servers.

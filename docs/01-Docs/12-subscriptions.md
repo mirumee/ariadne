@@ -436,7 +436,10 @@ class Operation:
     id: str
     name: Optional[str]
     generator: AsyncGenerator
+    task: Optional[asyncio.Task] = None
 ```
+
+`on_complete` is called when the client stops the subscription, when the subscription ends on its own, and for every subscription still active when the connection is closed.
 
 
 ## `on_disconnect`
@@ -472,6 +475,30 @@ graphql = GraphQL(
     ),
 )
 ```
+
+
+## Limiting subscriptions per connection
+
+Every active subscription keeps some state and an `asyncio` task alive on the server. To stop a single client from using up server memory by starting a large number of subscriptions over one connection, both websocket handlers limit the number of subscriptions that can be active at the same time on a single connection. The default limit is `100`.
+
+A subscription started over the limit is rejected with an `error` message for that operation. The connection stays open and the client's other subscriptions keep running. When the client stops one of its subscriptions, or a subscription completes, the client can start a new one. Queries and mutations sent over websocket are not limited.
+
+You can change the limit with the `max_subscriptions_per_connection` option, or set it to `None` to disable it:
+
+```python
+from ariadne.asgi import GraphQL
+from ariadne.asgi.handlers import GraphQLTransportWSHandler
+
+
+graphql = GraphQL(
+    schema,
+    websocket_handler=GraphQLTransportWSHandler(
+        max_subscriptions_per_connection=20,
+    ),
+)
+```
+
+> **Note:** This limit applies to a single connection only. A client can still open many connections, so you should also limit the number of websocket connections per client, for example in your reverse proxy or load balancer.
 
 
 ## Using Server-Sent Events Protocol

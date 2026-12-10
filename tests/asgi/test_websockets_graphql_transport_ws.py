@@ -8,6 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from ariadne.asgi import GraphQL
 from ariadne.asgi.handlers import GraphQLTransportWSHandler
+from ariadne.asgi.handlers.base import SUBSCRIPTIONS_LIMIT_ERROR
 from ariadne.exceptions import WebSocketConnectionError
 from ariadne.utils import get_operation_type
 
@@ -905,3 +906,98 @@ def test_http_handler_not_set_graphql_transport_ws(
                     },
                 }
             )
+
+
+def receive_by_id(ws, count):
+    responses = {}
+    for _ in range(count):
+        response = ws.receive_json()
+        responses[response["id"]] = response
+    return responses
+
+
+def subscribe_message(operation_id, query="subscription { testSlow }"):
+    return {
+        "type": GraphQLTransportWSHandler.GQL_SUBSCRIBE,
+        "id": operation_id,
+        "payload": {"query": query},
+    }
+
+
+def test_subscriptions_over_the_limit_are_rejected_graphql_transport_ws(schema):
+    websocket_handler = GraphQLTransportWSHandler(max_subscriptions_per_connection=2)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-transport-ws"]) as ws:
+        ws.send_json({"type": GraphQLTransportWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        for operation_id in ("sub1", "sub2", "sub3"):
+            ws.send_json(subscribe_message(operation_id))
+
+        responses = receive_by_id(ws, 3)
+        assert responses["sub1"]["type"] == GraphQLTransportWSHandler.GQL_NEXT
+        assert responses["sub2"]["type"] == GraphQLTransportWSHandler.GQL_NEXT
+        assert responses["sub3"]["type"] == GraphQLTransportWSHandler.GQL_ERROR
+        assert responses["sub3"]["payload"][0]["message"] == (SUBSCRIPTIONS_LIMIT_ERROR)
+
+        # Queries are not limited
+        ws.send_json(subscribe_message("query1", "query { status }"))
+        response = ws.receive_json()
+        assert response["type"] == GraphQLTransportWSHandler.GQL_NEXT
+        assert response["id"] == "query1"
+        assert response["payload"] == {"data": {"status": True}}
+        response = ws.receive_json()
+        assert response["type"] == GraphQLTransportWSHandler.GQL_COMPLETE
+        assert response["id"] == "query1"
+
+        # Completing a subscription frees space for new one
+        ws.send_json({"type": GraphQLTransportWSHandler.GQL_COMPLETE, "id": "sub1"})
+        ws.send_json(subscribe_message("sub4"))
+        response = ws.receive_json()
+        assert response["type"] == GraphQLTransportWSHandler.GQL_NEXT
+        assert response["id"] == "sub4"
+
+
+def test_default_subscriptions_limit_is_100_graphql_transport_ws(
+    client_graphql_transport_ws,
+):
+    with client_graphql_transport_ws.websocket_connect(
+        "/", ["graphql-transport-ws"]
+    ) as ws:
+        ws.send_json({"type": GraphQLTransportWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        for i in range(101):
+            ws.send_json(subscribe_message(f"sub{i}"))
+
+        responses = receive_by_id(ws, 101)
+        rejected = [
+            operation_id
+            for operation_id, response in responses.items()
+            if response["type"] == GraphQLTransportWSHandler.GQL_ERROR
+        ]
+        assert rejected == ["sub100"]
+
+
+def test_subscriptions_limit_can_be_disabled_graphql_transport_ws(schema):
+    websocket_handler = GraphQLTransportWSHandler(max_subscriptions_per_connection=None)
+    app = GraphQL(schema, websocket_handler=websocket_handler)
+    client = TestClient(app)
+
+    with client.websocket_connect("/", ["graphql-transport-ws"]) as ws:
+        ws.send_json({"type": GraphQLTransportWSHandler.GQL_CONNECTION_INIT})
+        ws.receive_json()
+        for i in range(101):
+            ws.send_json(subscribe_message(f"sub{i}"))
+
+        responses = receive_by_id(ws, 101)
+        assert all(
+            response["type"] == GraphQLTransportWSHandler.GQL_NEXT
+            for response in responses.values()
+        )
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_invalid_subscriptions_limit_raises_value_error(limit):
+    with pytest.raises(ValueError):
+        GraphQLTransportWSHandler(max_subscriptions_per_connection=limit)

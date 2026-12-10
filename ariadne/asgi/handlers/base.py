@@ -3,9 +3,10 @@ from inspect import isawaitable
 from logging import Logger, LoggerAdapter
 from typing import Any
 
-from graphql import DocumentNode, ExecutionContext, GraphQLSchema, MiddlewareManager
+from graphql import DocumentNode, GraphQLSchema, MiddlewareManager
 from starlette.types import Receive, Scope, Send
 
+from ...compat import ExecutionContext
 from ...explorer import Explorer
 from ...format_error import format_error
 from ...types import (
@@ -159,6 +160,11 @@ class GraphQLHttpHandlerBase(GraphQLHandlerBase):
         """Abstract method for GraphQL query execution."""
 
 
+SUBSCRIPTIONS_LIMIT_ERROR = (
+    "Maximum number of active subscriptions for this connection has been reached."
+)
+
+
 class GraphQLWebsocketHandlerBase(GraphQLHandlerBase):
     """Base class for ASGI websocket connection handlers."""
 
@@ -168,6 +174,7 @@ class GraphQLWebsocketHandlerBase(GraphQLHandlerBase):
         on_disconnect: OnDisconnect | None = None,
         on_operation: OnOperation | None = None,
         on_complete: OnComplete | None = None,
+        max_subscriptions_per_connection: int | None = 100,
     ) -> None:
         """Initialize websocket handler with optional options specific to it.
 
@@ -183,6 +190,12 @@ class GraphQLWebsocketHandlerBase(GraphQLHandlerBase):
 
         `on_complete`: an `OnComplete` callback, used when GraphQL operation
         received over the websocket connection was completed.
+
+        `max_subscriptions_per_connection`: an `int` with maximum number of
+        subscriptions that can be active at the same time on a single websocket
+        connection. Subscriptions over this limit are rejected with an error
+        message, while subscriptions already running are not affected.
+        Defaults to `100`. Set to `None` to disable the limit.
         """
         super().__init__()
         self.http_handler: GraphQLHttpHandlerBase | None = None
@@ -191,6 +204,27 @@ class GraphQLWebsocketHandlerBase(GraphQLHandlerBase):
         self.on_disconnect: OnDisconnect | None = on_disconnect
         self.on_operation: OnOperation | None = on_operation
         self.on_complete: OnComplete | None = on_complete
+
+        if (
+            max_subscriptions_per_connection is not None
+            and max_subscriptions_per_connection < 1
+        ):
+            raise ValueError(
+                "max_subscriptions_per_connection must be a positive integer or None"
+            )
+
+        self.max_subscriptions_per_connection: int | None = (
+            max_subscriptions_per_connection
+        )
+
+    def subscriptions_limit_reached(self, active_operations: int) -> bool:
+        """Returns `True` if a connection with `active_operations` operations
+        running can't start another subscription.
+        """
+        return (
+            self.max_subscriptions_per_connection is not None
+            and active_operations >= self.max_subscriptions_per_connection
+        )
 
     @abstractmethod
     async def handle_websocket(self, websocket: Any):

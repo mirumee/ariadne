@@ -804,6 +804,11 @@ def test_get_operation_type():
     assert operation_type == OperationType.SUBSCRIPTION
 
 
+def test_get_operation_type_skips_fragment_with_matching_name():
+    document = parse("fragment Status on Query { status } query Status { ...Status }")
+    assert get_operation_type(document, "Status") == OperationType.QUERY
+
+
 def test_connection_not_acknowledged_graphql_transport_ws(
     client_graphql_transport_ws,
 ):

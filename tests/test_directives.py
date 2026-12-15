@@ -2,7 +2,13 @@ import hashlib
 from functools import partial
 
 import pytest
-from graphql import default_field_resolver, graphql_sync
+from graphql import (
+    build_ast_schema,
+    default_field_resolver,
+    extend_schema,
+    graphql_sync,
+    parse,
+)
 from graphql.type import (
     GraphQLEnumType,
     GraphQLEnumValue,
@@ -644,3 +650,133 @@ def test_directive_can_be_defined_without_being_used():
         [query, union_test, type_1, type_2],
         directives={"customdirective": CustomDirective},
     )
+
+
+class RecordingDirective(SchemaDirectiveVisitor):
+    visited: list[tuple[str, dict]] = []
+
+    def visit_schema(self, schema):
+        self.visited.append(("schema", self.args))
+
+    def visit_object(self, object_):
+        self.visited.append((object_.name, self.args))
+        return object_
+
+    def visit_enum(self, enum):
+        self.visited.append((enum.name, self.args))
+        return enum
+
+
+def test_directives_on_type_extensions_are_visited():
+    type_defs = """
+        directive @record(label: String = "default") on SCHEMA | OBJECT | ENUM
+
+        type Query {
+            foo: String
+        }
+
+        extend type Query @record(label: "query") {
+            bar: String
+        }
+
+        type Other @record {
+            a: String
+        }
+
+        enum Role {
+            ADMIN
+        }
+
+        extend enum Role @record(label: "role") {
+            USER
+        }
+
+        extend schema @record(label: "schema")
+    """
+
+    RecordingDirective.visited = []
+    make_executable_schema(type_defs, directives={"record": RecordingDirective})
+
+    assert sorted(RecordingDirective.visited) == [
+        ("Other", {"label": "default"}),
+        ("Query", {"label": "query"}),
+        ("Role", {"label": "role"}),
+        ("schema", {"label": "schema"}),
+    ]
+
+
+def test_directives_on_type_extensions_preserve_document_order():
+    type_defs = """
+        directive @record(label: String!) repeatable on OBJECT
+
+        extend type Query @record(label: "before") {
+            before: String
+        }
+
+        type Query @record(label: "base") {
+            foo: String
+        }
+
+        extend type Query @record(label: "after") {
+            after: String
+        }
+    """
+
+    RecordingDirective.visited = []
+    make_executable_schema(type_defs, directives={"record": RecordingDirective})
+
+    assert RecordingDirective.visited == [
+        ("Query", {"label": "before"}),
+        ("Query", {"label": "base"}),
+        ("Query", {"label": "after"}),
+    ]
+
+
+def test_directives_on_type_extensions_keep_order_across_documents():
+    base_sdl = """
+        directive @record(label: String!) repeatable on OBJECT
+
+        type Query @record(label: "base") {
+            foo: String
+        }
+    """
+    ext_sdl = 'extend type Query @record(label: "ext") { bar: String }'
+
+    schema = build_ast_schema(parse(base_sdl))
+    schema = extend_schema(schema, parse(ext_sdl))
+
+    RecordingDirective.visited = []
+    SchemaDirectiveVisitor.visit_schema_directives(
+        schema, {"record": RecordingDirective}
+    )
+
+    assert RecordingDirective.visited == [
+        ("Query", {"label": "base"}),
+        ("Query", {"label": "ext"}),
+    ]
+
+
+def test_directives_on_type_extensions_without_locations_use_fallback_order():
+    type_defs = """
+        directive @record(label: String!) repeatable on OBJECT
+
+        extend type Query @record(label: "ext") {
+            bar: String
+        }
+
+        type Query @record(label: "base") {
+            foo: String
+        }
+    """
+
+    schema = build_ast_schema(parse(type_defs, no_location=True))
+
+    RecordingDirective.visited = []
+    SchemaDirectiveVisitor.visit_schema_directives(
+        schema, {"record": RecordingDirective}
+    )
+
+    assert RecordingDirective.visited == [
+        ("Query", {"label": "base"}),
+        ("Query", {"label": "ext"}),
+    ]

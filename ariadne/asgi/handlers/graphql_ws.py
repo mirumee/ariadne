@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncGenerator
+from contextlib import suppress
 from inspect import isawaitable
 from typing import Any, cast
 
@@ -15,7 +16,7 @@ from ...types import (
     Operation,
 )
 from ...utils import get_operation_type
-from .base import GraphQLWebsocketHandlerBase
+from .base import SUBSCRIPTIONS_LIMIT_ERROR, GraphQLWebsocketHandlerBase
 
 # Note: Confusingly, the subscriptions-transport-ws library
 # calls its WebSocket subprotocol graphql-ws,
@@ -203,6 +204,14 @@ class GraphQLWSHandler(GraphQLWebsocketHandlerBase):
         `operations`: a `dict` with currently active GraphQL operations.
         """
 
+        # Starting an operation with an ID that is already in use replaces
+        # the previous operation, like in the reference implementation of
+        # the subscriptions-transport-ws protocol. Without this, the previous
+        # operation would keep running with no way to stop it.
+        if operation_id in operations:
+            await self.stop_websocket_operation(websocket, operations[operation_id])
+            del operations[operation_id]
+
         validate_data(data)
         context_value = await self.get_context_for_request(websocket, data)
 
@@ -316,6 +325,17 @@ class GraphQLWSHandler(GraphQLWebsocketHandlerBase):
         if self.schema is None:
             raise TypeError("schema is not set, call configure method to initialize it")
 
+        if self.subscriptions_limit_reached(len(operations)):
+            error = GraphQLError(SUBSCRIPTIONS_LIMIT_ERROR)
+            await websocket.send_json(
+                {
+                    "type": GraphQLWSHandler.GQL_ERROR,
+                    "id": operation_id,
+                    "payload": self.error_formatter(error, self.debug),
+                }
+            )
+            return
+
         success, results = await subscribe(
             self.schema,
             data,
@@ -341,15 +361,16 @@ class GraphQLWSHandler(GraphQLWebsocketHandlerBase):
             )
         else:
             results = cast(AsyncGenerator, results)
-            operations[operation_id] = Operation(
+            operation = Operation(
                 id=operation_id,
                 name=data.get("operationName"),
                 generator=results,
             )
+            operations[operation_id] = operation
 
             if self.on_operation:
                 try:
-                    result = self.on_operation(websocket, operations[operation_id])
+                    result = self.on_operation(websocket, operation)
                     if result and isawaitable(result):
                         await result
                 except Exception as error:
@@ -357,9 +378,55 @@ class GraphQLWSHandler(GraphQLWebsocketHandlerBase):
                         error = GraphQLError(str(error), original_error=error)
                     log_error(error, self.logger)
 
-            asyncio.ensure_future(
-                self.observe_async_results(websocket, results, operation_id)
+            # Keep the Task on the operation so it can be cancelled when client
+            # stops the operation or disconnects.
+            operation.task = asyncio.ensure_future(
+                self.observe_operation(websocket, operation, operations)
             )
+
+    async def observe_operation(
+        self,
+        websocket: WebSocket,
+        operation: Operation,
+        operations: dict[str, Operation],
+    ) -> None:
+        """Sends operation's results to the client, then removes the operation
+        from active operations once it completes on its own.
+
+        # Required arguments
+
+        `websocket`: the `WebSocket` instance from Starlette or FastAPI.
+
+        `operation`: an `Operation` to observe.
+
+        `operations`: a `dict` with currently active GraphQL operations.
+        """
+        await self.observe_async_results(websocket, operation.generator, operation.id)
+
+        if operations.get(operation.id) is operation:
+            del operations[operation.id]
+            await self.handle_on_complete(websocket, operation)
+
+    async def handle_on_complete(self, websocket: WebSocket, operation: Operation):
+        """Handles completion of websocket operation.
+
+        Calls `on_complete` callback if it was set.
+
+        # Required arguments
+
+        `websocket`: the `WebSocket` instance from Starlette or FastAPI.
+
+        `operation`: a completed `Operation`.
+        """
+        if self.on_complete:
+            try:
+                result = self.on_complete(websocket, operation)
+                if result and isawaitable(result):
+                    await result
+            except Exception as error:
+                if not isinstance(error, GraphQLError):
+                    error = GraphQLError(str(error), original_error=error)
+                log_error(error, self.logger)
 
     async def stop_websocket_operation(
         self,
@@ -374,15 +441,14 @@ class GraphQLWSHandler(GraphQLWebsocketHandlerBase):
 
         `operation`: an `Operation` to stop.
         """
-        if self.on_complete:
-            try:
-                result = self.on_complete(websocket, operation)
-                if result and isawaitable(result):
-                    await result
-            except Exception as error:
-                if not isinstance(error, GraphQLError):
-                    error = GraphQLError(str(error), original_error=error)
-                log_error(error, self.logger)
+        await self.handle_on_complete(websocket, operation)
+
+        # Generator can't be closed while the task is waiting for its next
+        # result, so the task has to be cancelled first.
+        if operation.task and not operation.task.done():
+            operation.task.cancel()
+            with suppress(asyncio.CancelledError):
+                await operation.task
 
         await operation.generator.aclose()
 

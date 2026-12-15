@@ -1,3 +1,4 @@
+from asyncio import Task
 from collections.abc import (
     AsyncGenerator,
     Callable,
@@ -6,7 +7,7 @@ from collections.abc import (
     Iterator,
     Sequence,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import (
     Any,
     Protocol,
@@ -478,6 +479,7 @@ class Operation:
     id: str
     name: str | None
     generator: AsyncGenerator
+    task: Task | None = field(default=None, repr=False, compare=False)
 
 
 """Type of `on_connect` option of GraphQL websocket servers.

@@ -57,7 +57,9 @@ def graphql_server():
         debug=app.debug,
     )
 
-    status_code = 200 if success else 400
+    # Field errors have a path even when non-null propagation nulls all data.
+    executed = success or any("path" in error for error in result.get("errors", []))
+    status_code = 200 if executed else 400
     return jsonify(result), status_code
 
 

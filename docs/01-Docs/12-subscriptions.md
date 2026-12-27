@@ -409,6 +409,11 @@ def on_connect(websocket, params: Any):
         raise WebSocketConnectionError({"message": "Missing auth", "code": "auth"})
 ```
 
+How the error reaches the client depends on the websocket protocol:
+
+- `GraphQLWSHandler` (`subscriptions-transport-ws`) sends the payload to the client in a `connection_error` message and then closes the connection.
+- `GraphQLTransportWSHandler` (`graphql-transport-ws`) has no message for connection errors, so it closes the connection with the `4403: Forbidden` code. The payload's `message` becomes the close reason, truncated to 123 bytes. If the payload has no `message`, the close reason is `Forbidden`. Other keys in the payload are not sent to the client.
+
 
 ## `on_operation` and `on_complete`
 

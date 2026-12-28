@@ -17,4 +17,8 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 - `GraphQLWSHandler`: subscriptions that complete on their own are removed from the connection's active operations, and `on_complete` is called for them right away instead of when the client disconnects.
 - `Operation` dataclass has a new optional `task` field with the `asyncio.Task` sending the operation's results.
 
+### Fixed
+
+- Enum values passed in variables no longer fail with `TypeError: patched_parse_value() takes 1 positional argument but 2 were given` on graphql-core 3.2.14 and later.
+
 

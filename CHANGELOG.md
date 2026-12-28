@@ -18,3 +18,6 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 - `Operation` dataclass has a new optional `task` field with the `asyncio.Task` sending the operation's results.
 
 
+### Fixed
+
+- Fixed `convert_camel_case_to_snake` adding an extra underscore after an existing one (eg. `snake_Case` became `snake__case`) and splitting acronyms followed by digits (eg. `HTTP2Server` became `htt_p_2_server` instead of `http_2_server`).

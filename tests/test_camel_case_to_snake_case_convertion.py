@@ -68,3 +68,21 @@ def test_no_underscore_added_if_previous_character_is_uppercase():
 )
 def test_digits_are_treated_as_word(test_str, result):
     assert convert_camel_case_to_snake(test_str) == result
+
+
+@pytest.mark.parametrize(
+    ("test_str", "result"),
+    [
+        # No extra underscore after an existing one
+        ("snake_Case", "snake_case"),
+        ("test__Word", "test__word"),
+        ("field_2Name", "field_2_name"),
+        ("version2_3", "version_2_3"),
+        # An acronym followed by digits is a single word
+        ("HTTP2Server", "http_2_server"),
+        ("myURL2PNG", "my_url_2_png"),
+        ("TLS1_3", "tls_1_3"),
+    ],
+)
+def test_no_extra_underscore_is_added(test_str, result):
+    assert convert_camel_case_to_snake(test_str) == result

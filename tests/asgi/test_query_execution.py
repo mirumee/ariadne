@@ -4,6 +4,7 @@ from http import HTTPStatus
 import pytest
 from starlette.testclient import TestClient
 
+from ariadne import QueryType, make_executable_schema
 from ariadne.asgi import GraphQL
 from ariadne.asgi.handlers import (
     GraphQLHTTPHandler,
@@ -273,3 +274,58 @@ def test_schema_not_set(client, snapshot):
         )
         assert response.status_code == HTTPStatus.OK
         assert snapshot == response.json()
+
+
+non_null_error_type_defs = """
+    type Query {
+        items: [Item!]!
+        status: Boolean
+    }
+
+    type Item {
+        name: String
+    }
+"""
+
+
+def resolve_items_error(*_):
+    raise Exception("Test exception")
+
+
+@pytest.fixture
+def non_null_error_client():
+    query = QueryType()
+    query.set_field("items", resolve_items_error)
+    schema = make_executable_schema(non_null_error_type_defs, query)
+    return TestClient(GraphQL(schema))
+
+
+def test_query_with_non_null_field_error_returns_200_status_code(
+    non_null_error_client,
+):
+    response = non_null_error_client.post("/", json={"query": "{ items { name } }"})
+    assert response.status_code == HTTPStatus.OK
+    result = response.json()
+    assert result["data"] is None
+    assert result["errors"][0]["message"] == "Test exception"
+    assert result["errors"][0]["path"] == ["items"]
+
+
+def test_query_with_variable_coercion_error_returns_400_status_code(client):
+    response = client.post(
+        "/",
+        json={"query": complex_query, "variables": {"name": ["not", "a", "string"]}},
+    )
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    result = response.json()
+    assert result["data"] is None
+    assert result["errors"]
+    assert "path" not in result["errors"][0]
+
+
+def test_query_with_validation_error_returns_400_status_code(client):
+    response = client.post("/", json={"query": "{ unknownField }"})
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    result = response.json()
+    assert "data" not in result
+    assert result["errors"]

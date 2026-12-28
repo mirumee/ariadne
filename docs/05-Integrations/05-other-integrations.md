@@ -12,7 +12,7 @@ Implementation details differ between frameworks, but same steps apply for most 
 3. If request was made with `GET` method, return response containing GraphQL Playground's HTML.
 4. If request was made with `POST`, disable any CSRF checks, test that its content type is `application/json` then parse its content as JSON. Return `400 BAD REQUEST` if this fails.
 5. Call [`graphql_sync`](../API-reference/api-reference#graphql_sync) with schema, parsed JSON and any other options that are fit for your implementation.
-6. [`graphql_sync`](../API-reference/api-reference#graphql_sync) returns tuple that has two values: `boolean` and `dict`. Use dict as data for JSON response, and boolean for status code. If boolean is `true`, set response's status code to `200`, otherwise it should be `400`
+6. [`graphql_sync`](../API-reference/api-reference#graphql_sync) returns tuple that has two values: `boolean` and `dict`. Use dict as data for JSON response, and boolean for status code. If boolean is `true`, set response's status code to `200`, otherwise it should be `400`. The boolean is `true` when the operation was executed, even if execution errors occurred (for example, an error in a non-null field set `data` to `null`). It's `false` when the request was rejected before execution: the query can't be parsed or fails validation, an operation can't be selected or variables are invalid.
 
 See the [Flask integration](flask-integration) for implementation of this algorithm using Flask framework.
 

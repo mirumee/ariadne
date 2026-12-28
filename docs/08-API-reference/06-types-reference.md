@@ -318,7 +318,8 @@ Result type for `graphql` and `graphql_sync` functions.
 
 It's a tuple of two elements:
 
-`bool`: `True` when query was executed successfully (without any errors), `False` otherwise.
+`bool`: `True` when the operation was executed, even if execution errors
+occurred. `False` when the request was rejected before execution.
 
 `dict`: JSON-serializable query result.
 

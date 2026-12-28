@@ -2,7 +2,7 @@ import pytest
 from graphql import GraphQLError
 from graphql.validation.rules import ValidationRule
 
-from ariadne import graphql, graphql_sync, subscribe
+from ariadne import QueryType, graphql, graphql_sync, make_executable_schema, subscribe
 from ariadne.compat import ExecutionContext
 from ariadne.types import BaseProxyRootValue
 
@@ -139,6 +139,90 @@ async def test_graphql_returns_true_success_when_execution_produces_errors(schem
     success, result = await graphql(schema, {"query": "{ testError }"})
     assert success
     assert result["data"] is not None
+    assert result["errors"]
+
+
+@pytest.fixture
+def non_null_error_schema():
+    query = QueryType()
+
+    @query.field("items")
+    def resolve_items(*_):
+        raise Exception("Test exception")
+
+    @query.field("asyncItems")
+    async def resolve_async_items(*_):
+        raise Exception("Test exception")
+
+    return make_executable_schema(
+        """
+        type Query {
+            items: [String!]!
+            asyncItems: [String!]!
+            hello(name: String!): String
+        }
+        """,
+        query,
+    )
+
+
+def test_graphql_sync_returns_true_success_when_non_null_field_error_nulls_data(
+    non_null_error_schema,
+):
+    success, result = graphql_sync(non_null_error_schema, {"query": "{ items }"})
+    assert success
+    assert result["data"] is None
+    assert result["errors"][0]["path"] == ["items"]
+
+
+@pytest.mark.asyncio
+async def test_graphql_returns_true_success_when_non_null_field_error_nulls_data(
+    non_null_error_schema,
+):
+    success, result = await graphql(non_null_error_schema, {"query": "{ asyncItems }"})
+    assert success
+    assert result["data"] is None
+    assert result["errors"][0]["path"] == ["asyncItems"]
+
+
+variable_query = "query Hello($name: String!) { hello(name: $name) }"
+
+
+def test_graphql_sync_returns_false_success_for_variable_coercion_error(
+    non_null_error_schema,
+):
+    success, result = graphql_sync(
+        non_null_error_schema, {"query": variable_query, "variables": {"name": 1}}
+    )
+    assert not success
+    assert result["errors"]
+
+
+@pytest.mark.asyncio
+async def test_graphql_returns_false_success_for_variable_coercion_error(
+    non_null_error_schema,
+):
+    success, result = await graphql(
+        non_null_error_schema, {"query": variable_query, "variables": {}}
+    )
+    assert not success
+    assert result["errors"]
+
+
+def test_graphql_sync_returns_false_success_for_unknown_operation_name(schema):
+    success, result = graphql_sync(
+        schema, {"query": "query A { status }", "operationName": "B"}
+    )
+    assert not success
+    assert result["errors"]
+
+
+@pytest.mark.asyncio
+async def test_graphql_returns_false_success_for_missing_operation_name(schema):
+    success, result = await graphql(
+        schema, {"query": "query A { status } query B { status }"}
+    )
+    assert not success
     assert result["errors"]
 
 

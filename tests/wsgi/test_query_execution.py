@@ -1,8 +1,11 @@
 import json
+from http import HTTPStatus
 
+import pytest
 from werkzeug.test import Client
 from werkzeug.wrappers import Response
 
+from ariadne import QueryType, make_executable_schema
 from ariadne.compat import GRAPHQL_CORE_3_3
 from ariadne.constants import HttpStatusResponse
 from ariadne.types import Extension
@@ -267,3 +270,68 @@ def test_middlewares_and_extensions_are_combined_in_correct_order(schema):
     client = TestClient(app)
     response = client.post("/", json={"query": '{ hello(name: "BOB") }'})
     assert response.json == {"data": {"hello": "=*Hello, BOB!*="}}
+
+
+non_null_error_type_defs = """
+    type Query {
+        items: [Item!]!
+        status: Boolean
+    }
+
+    type Item {
+        name: String
+    }
+"""
+
+
+def resolve_items_error(*_):
+    raise Exception("Test exception")
+
+
+@pytest.fixture
+def non_null_error_client():
+    query = QueryType()
+    query.set_field("items", resolve_items_error)
+    schema = make_executable_schema(non_null_error_type_defs, query)
+    return TestClient(GraphQL(schema))
+
+
+def test_query_with_execution_errors_returns_200_status_code(schema):
+    client = TestClient(GraphQL(schema))
+    response = client.post("/", json={"query": "{ testError }"})
+    assert response.status_code == HTTPStatus.OK
+    assert response.json["data"] == {"testError": None}
+    assert response.json["errors"][0]["path"] == ["testError"]
+
+
+def test_query_with_non_null_field_error_returns_200_status_code(
+    non_null_error_client,
+):
+    response = non_null_error_client.post("/", json={"query": "{ items { name } }"})
+    assert response.status_code == HTTPStatus.OK
+    result = response.json
+    assert result["data"] is None
+    assert result["errors"][0]["message"] == "Test exception"
+    assert result["errors"][0]["path"] == ["items"]
+
+
+def test_query_with_variable_coercion_error_returns_400_status_code(schema):
+    client = TestClient(GraphQL(schema))
+    response = client.post(
+        "/",
+        json={"query": complex_query, "variables": {"name": ["not", "a", "string"]}},
+    )
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    result = response.json
+    assert result["data"] is None
+    assert result["errors"]
+    assert "path" not in result["errors"][0]
+
+
+def test_query_with_validation_error_returns_400_status_code(schema):
+    client = TestClient(GraphQL(schema))
+    response = client.post("/", json={"query": "{ unknownField }"})
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    result = response.json
+    assert "data" not in result
+    assert result["errors"]

@@ -14,6 +14,7 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 
 ### Changed
 
+- `graphql` and `graphql_sync` now return `True` as the first item of the result tuple whenever the operation was executed, including when an error in a non-null field propagated up and set `data` to `null`. Previously `success` was `False` in that case, so the ASGI and WSGI apps, and integrations that map `success` to the HTTP status (`200 if success else 400`), returned `400 Bad Request` even though the resolvers ran. Those responses now use `200 OK`, as the GraphQL-over-HTTP specification recommends for execution errors. Requests rejected before execution still return `False` and `400`: invalid request data, syntax errors, validation errors, a missing or unknown operation, and variables that can't be coerced. The response body is unchanged.
 - `GraphQLWSHandler`: subscriptions that complete on their own are removed from the connection's active operations, and `on_complete` is called for them right away instead of when the client disconnects.
 - `Operation` dataclass has a new optional `task` field with the `asyncio.Task` sending the operation's results.
 

@@ -76,3 +76,24 @@ def composite_key_models():
         )
 
     return {"Region": Region, "City": City}
+
+
+@pytest.fixture
+def custom_column_name_models():
+    """Models whose DB column names differ from their mapped Python attributes."""
+    base = declarative_base()
+
+    class Author(base):
+        __tablename__ = "authors"
+        id = Column("author_pk", Integer, primary_key=True)
+        name = Column("author_name", String)
+        books = relationship("Book", back_populates="author")
+
+    class Book(base):
+        __tablename__ = "books"
+        id = Column(Integer, primary_key=True)
+        title = Column(String)
+        author_id = Column("authorId", Integer, ForeignKey("authors.author_pk"))
+        author = relationship("Author", back_populates="books")
+
+    return {"Author": Author, "Book": Book}

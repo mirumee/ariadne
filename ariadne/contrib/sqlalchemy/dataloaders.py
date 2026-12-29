@@ -6,9 +6,17 @@ from typing import Any
 from aiodataloader import DataLoader
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import RelationshipProperty, Session
+from sqlalchemy.orm import Mapper, RelationshipProperty, Session
+from sqlalchemy.orm.exc import UnmappedColumnError
 
 logger = logging.getLogger(__name__)
+
+
+def _attribute_key_for_column(mapper: Mapper[Any], column: Any) -> str:
+    try:
+        return mapper.get_property_by_column(column).key
+    except UnmappedColumnError:
+        return column.key
 
 
 class SQLAlchemyDataLoader(DataLoader):
@@ -31,29 +39,27 @@ class SQLAlchemyDataLoader(DataLoader):
         self.target_model = relation_prop.mapper.class_
         self.is_list = relation_prop.uselist
 
-        # Identify local and remote columns (handles composite keys)
+        # Identify local and remote columns (handles composite keys).
+        # ORM lookups use mapped attribute keys; secondary table columns are
+        # referenced by their column keys on the secondary table itself.
         if relation_prop.secondary is not None:
-            self.local_cols = [
-                lp.key
+            key_pairs = [
+                (_attribute_key_for_column(relation_prop.parent, lp), rp.key)
                 for lp, rp in relation_prop.synchronize_pairs
-                if lp.key is not None
-            ]
-            self.remote_cols = [
-                rp.key
-                for lp, rp in relation_prop.synchronize_pairs
-                if rp.key is not None
+                if lp is not None and rp is not None and rp.key is not None
             ]
         else:
-            sorted_key_pairs = sorted(
+            key_pairs = [
                 (
-                    (lp.key, rp.key)
-                    for lp, rp in (relation_prop.local_remote_pairs or [])
-                    if lp.key is not None and rp.key is not None
-                ),
-                key=lambda pair: pair[0],
-            )
-            self.local_cols = [lk for lk, _ in sorted_key_pairs]
-            self.remote_cols = [rk for _, rk in sorted_key_pairs]
+                    _attribute_key_for_column(relation_prop.parent, lp),
+                    _attribute_key_for_column(relation_prop.mapper, rp),
+                )
+                for lp, rp in (relation_prop.local_remote_pairs or [])
+                if lp is not None and rp is not None
+            ]
+        key_pairs.sort(key=lambda pair: pair[0])
+        self.local_cols = [lk for lk, _ in key_pairs]
+        self.remote_cols = [rk for _, rk in key_pairs]
 
         self.secondary = relation_prop.secondary
 

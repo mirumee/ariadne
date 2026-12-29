@@ -11,10 +11,11 @@ from graphql import (
     GraphQLSchema,
     GraphQLString,
 )
+from sqlalchemy import create_engine, select
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import Session, selectinload
 
-from ariadne import make_executable_schema
+from ariadne import QueryType, graphql, make_executable_schema
 from ariadne.contrib.sqlalchemy import (
     LoaderRegistry,
     SQLAlchemyDataLoader,
@@ -331,6 +332,139 @@ class TestRelationResolver:
 
         assert result == "alice"
         registry.get_loader.assert_called_once_with(relation)
+
+    async def test_reads_local_fk_by_mapped_attribute_key(
+        self, custom_column_name_models
+    ):
+        relation = get_relation(custom_column_name_models["Book"], "author")
+        book_type = SQLAlchemyObjectType("Book", custom_column_name_models["Book"])
+        resolver = book_type._create_relation_resolver(relation)
+
+        loader = Mock(spec=SQLAlchemyDataLoader)
+        loader.load = Mock(return_value=_awaitable("author"))
+        registry = Mock(spec=LoaderRegistry)
+        registry.get_loader.return_value = loader
+
+        book = SimpleNamespace(author_id=42)
+        info = SimpleNamespace(context={"loader_registry": registry})
+
+        result = await resolver(book, info)
+
+        assert result == "author"
+        loader.load.assert_called_once_with(42)
+
+
+@pytest.mark.asyncio
+class TestCustomColumnNamesEndToEnd:
+    def _make_session(self, models):
+        engine = create_engine("sqlite://")
+        models["Author"].metadata.create_all(engine)
+
+        session = Session(engine)
+        author = models["Author"](id=1, name="Ann")
+        book1 = models["Book"](id=10, title="First", author=author)
+        book2 = models["Book"](id=11, title="Second", author=author)
+        session.add_all([author, book1, book2])
+        session.commit()
+        session.expire_all()
+        return session
+
+    async def test_many_to_one_dataloader_path(self, custom_column_name_models):
+        session = self._make_session(custom_column_name_models)
+        book_type = SQLAlchemyObjectType("Book", custom_column_name_models["Book"])
+        query = QueryType()
+
+        @query.field("customBooks")
+        def resolve_books(*_):
+            return (
+                session.execute(select(custom_column_name_models["Book"]))
+                .scalars()
+                .all()
+            )
+
+        schema = make_executable_schema(
+            """
+            type Query { customBooks: [Book!]! }
+            type Book { id: ID!, title: String!, author: Author }
+            type Author { id: ID!, name: String! }
+            """,
+            query,
+            book_type,
+        )
+        ok, result = await graphql(
+            schema,
+            {"query": "{ customBooks { title author { id name } } }"},
+            context_value={
+                "session": session,
+                "loader_registry": LoaderRegistry(session),
+            },
+        )
+        session.close()
+
+        assert ok is True
+        assert result == {
+            "data": {
+                "customBooks": [
+                    {
+                        "title": "First",
+                        "author": {"id": "1", "name": "Ann"},
+                    },
+                    {
+                        "title": "Second",
+                        "author": {"id": "1", "name": "Ann"},
+                    },
+                ]
+            }
+        }
+
+    async def test_one_to_many_dataloader_path(self, custom_column_name_models):
+        session = self._make_session(custom_column_name_models)
+        author_type = SQLAlchemyObjectType(
+            "Author", custom_column_name_models["Author"]
+        )
+        query = QueryType()
+
+        @query.field("customAuthors")
+        def resolve_authors(*_):
+            return (
+                session.execute(select(custom_column_name_models["Author"]))
+                .scalars()
+                .all()
+            )
+
+        schema = make_executable_schema(
+            """
+            type Query { customAuthors: [Author!]! }
+            type Author { id: ID!, name: String!, books: [Book!]! }
+            type Book { id: ID!, title: String! }
+            """,
+            query,
+            author_type,
+        )
+        ok, result = await graphql(
+            schema,
+            {"query": "{ customAuthors { name books { id title } } }"},
+            context_value={
+                "session": session,
+                "loader_registry": LoaderRegistry(session),
+            },
+        )
+        session.close()
+
+        assert ok is True
+        assert result == {
+            "data": {
+                "customAuthors": [
+                    {
+                        "name": "Ann",
+                        "books": [
+                            {"id": "10", "title": "First"},
+                            {"id": "11", "title": "Second"},
+                        ],
+                    }
+                ]
+            }
+        }
 
 
 def _awaitable(value):

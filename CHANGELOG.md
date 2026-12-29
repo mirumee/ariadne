@@ -23,3 +23,6 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 - Enum values passed in variables no longer fail with `TypeError: patched_parse_value() takes 1 positional argument but 2 were given` on graphql-core 3.2.14 and later.
 
 
+### Fixed
+
+- Fixed `convert_camel_case_to_snake` adding an extra underscore after an existing one (eg. `snake_Case` became `snake__case`) and splitting acronyms followed by digits (eg. `HTTP2Server` became `htt_p_2_server` instead of `http_2_server`).

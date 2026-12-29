@@ -384,3 +384,53 @@ class TestLoaderRegistry:
         assert type(custom) is CustomLoader
         # Subsequent lookups for the same (relation, class) hit the cache.
         assert registry.get_loader(relation, loader_class=CustomLoader) is custom
+
+
+# ---------------------------------------------------------------------------
+# Column DB names differing from mapped attribute names
+# ---------------------------------------------------------------------------
+
+
+class TestCustomColumnNames:
+    @pytest.mark.asyncio
+    async def test_many_to_one_uses_mapped_attribute_names(
+        self, custom_column_name_models
+    ):
+        relation = get_relation(custom_column_name_models["Book"], "author")
+        loader = SQLAlchemyDataLoader(Mock(), relation)
+
+        assert loader.local_cols == ["author_id"]
+        assert loader.remote_cols == ["id"]
+
+        stmt = loader.get_query([1, 2])
+        sql = str(stmt.compile(compile_kwargs={"literal_binds": True})).lower()
+        assert "authors.author_pk in (1, 2)" in sql
+        filter_columns = list(stmt.selected_columns)[-len(loader.remote_cols) :]
+        assert [col.name for col in filter_columns] == ["author_pk"]
+
+    @pytest.mark.asyncio
+    async def test_one_to_many_uses_mapped_attribute_names(
+        self, custom_column_name_models
+    ):
+        relation = get_relation(custom_column_name_models["Author"], "books")
+        loader = SQLAlchemyDataLoader(Mock(), relation)
+
+        assert loader.local_cols == ["id"]
+        assert loader.remote_cols == ["author_id"]
+
+        stmt = loader.get_query([1, 2])
+        filter_columns = list(stmt.selected_columns)[-len(loader.remote_cols) :]
+        assert [col.name for col in filter_columns] == ["authorId"]
+        sql = str(stmt.compile(compile_kwargs={"literal_binds": True})).lower()
+        assert " in (1, 2)" in sql
+
+    @pytest.mark.asyncio
+    async def test_batch_load_fn_groups_by_key_values(self, custom_column_name_models):
+        alice = Mock(name="alice")
+        session = make_session([(alice, 1)])
+        relation = get_relation(custom_column_name_models["Book"], "author")
+        loader = SQLAlchemyDataLoader(session, relation)
+
+        result = await loader.batch_load_fn([1, 2])
+
+        assert result == [alice, None]

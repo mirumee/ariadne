@@ -69,7 +69,11 @@ async def graphql(
 
     Returns a tuple with two items:
 
-    `bool`: `True` when no errors occurred, `False` otherwise.
+    `bool`: `True` when the operation was executed, even if execution errors
+    occurred (for example, a resolver raised an error and `data` is partial
+    or `null`). `False` when the request was rejected before execution: it
+    is not valid, the query can't be parsed or fails validation, an
+    operation can't be selected or variables can't be coerced.
 
     `dict`: an JSON-serializable `dict` with query result
     (defining either `data`, `error`, or both keys) that should be returned to
@@ -257,7 +261,11 @@ def graphql_sync(
 
     Returns a tuple with two items:
 
-    `bool`: `True` when no errors occurred, `False` otherwise.
+    `bool`: `True` when the operation was executed, even if execution errors
+    occurred (for example, a resolver raised an error and `data` is partial
+    or `null`). `False` when the request was rejected before execution: it
+    is not valid, the query can't be parsed or fails validation, an
+    operation can't be selected or variables can't be coerced.
 
     `dict`: an JSON-serializable `dict` with query result
     (defining either `data`, `error`, or both keys) that should be returned to
@@ -570,7 +578,21 @@ def handle_query_result(
         if result.errors:
             extension_manager.has_errors(result.errors)
         add_extensions_to_response(extension_manager, response)
-    return result.data is not None, response
+    return was_operation_executed(result), response
+
+
+def was_operation_executed(result: ExecutionResult) -> bool:
+    """Returns `True` if GraphQL started executing the operation's fields.
+
+    `execute` returns `data` set to `None` both for request errors raised
+    before execution starts (no operation or unknown operation name, variable
+    coercion errors) and for execution errors that propagated up to the root
+    (an error in a non-null field). Only errors raised during execution of the
+    fields have a `path`, so they are used to tell those two cases apart.
+    """
+    if result.data is not None:
+        return True
+    return any(error.path for error in result.errors or ())
 
 
 def handle_graphql_errors(

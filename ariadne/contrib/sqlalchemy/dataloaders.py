@@ -6,9 +6,17 @@ from typing import Any
 from aiodataloader import DataLoader
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import RelationshipProperty, Session
+from sqlalchemy.orm import Mapper, RelationshipProperty, Session
+from sqlalchemy.orm.exc import UnmappedColumnError
 
 logger = logging.getLogger(__name__)
+
+
+def _attribute_key_for_column(mapper: Mapper[Any], column: Any) -> str:
+    try:
+        return mapper.get_property_by_column(column).key
+    except UnmappedColumnError:
+        return column.key
 
 
 class SQLAlchemyDataLoader(DataLoader):
@@ -36,15 +44,15 @@ class SQLAlchemyDataLoader(DataLoader):
         # referenced by their column keys on the secondary table itself.
         if relation_prop.secondary is not None:
             key_pairs = [
-                (relation_prop.parent.get_property_by_column(lp).key, rp.key)
+                (_attribute_key_for_column(relation_prop.parent, lp), rp.key)
                 for lp, rp in relation_prop.synchronize_pairs
                 if lp is not None and rp is not None and rp.key is not None
             ]
         else:
             key_pairs = [
                 (
-                    relation_prop.parent.get_property_by_column(lp).key,
-                    relation_prop.mapper.get_property_by_column(rp).key,
+                    _attribute_key_for_column(relation_prop.parent, lp),
+                    _attribute_key_for_column(relation_prop.mapper, rp),
                 )
                 for lp, rp in (relation_prop.local_remote_pairs or [])
                 if lp is not None and rp is not None

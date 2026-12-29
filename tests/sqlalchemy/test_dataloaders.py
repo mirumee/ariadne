@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from aiodataloader import DataLoader
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm.exc import UnmappedColumnError
 
 from ariadne.contrib.sqlalchemy.dataloaders import (
     LoaderRegistry,
@@ -434,3 +435,20 @@ class TestCustomColumnNames:
         result = await loader.batch_load_fn([1, 2])
 
         assert result == [alice, None]
+
+    @pytest.mark.asyncio
+    async def test_unmapped_join_column_falls_back_to_column_key(self, models, mocker):
+        relation = get_relation(models["Post"], "author")
+        mocker.patch.object(
+            relation.parent,
+            "get_property_by_column",
+            side_effect=UnmappedColumnError("not mapped"),
+        )
+
+        loader = SQLAlchemyDataLoader(Mock(), relation)
+
+        assert loader.local_cols == ["author_id"]
+        assert loader.remote_cols == ["id"]
+        stmt = loader.get_query([42])
+        sql = str(stmt.compile(compile_kwargs={"literal_binds": True})).lower()
+        assert "users.id in (42)" in sql

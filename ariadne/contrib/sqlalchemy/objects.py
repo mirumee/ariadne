@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import DeclarativeBase, RelationshipProperty, class_mapper
 
 from ...objects import ObjectType
-from .dataloaders import LoaderRegistry
+from .dataloaders import LoaderRegistry, _attribute_key_for_column
 from .types import LoadStrategy
 
 
@@ -107,10 +107,8 @@ class SQLAlchemyObjectType(ObjectType):
             # Identify which column(s) on the current object connect it to the
             # target table. For a One-to-Many, this is usually a Foreign Key.
             local_relation_columns = sorted(
-                attr_key
+                _attribute_key_for_column(relation.parent, col)
                 for col in relation.local_columns
-                if (attr_key := relation.parent.get_property_by_column(col).key)
-                is not None
             )
 
             # Extract the actual database values from this specific object instance.

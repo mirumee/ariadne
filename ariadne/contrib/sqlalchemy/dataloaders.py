@@ -31,29 +31,27 @@ class SQLAlchemyDataLoader(DataLoader):
         self.target_model = relation_prop.mapper.class_
         self.is_list = relation_prop.uselist
 
-        # Identify local and remote columns (handles composite keys)
+        # Identify local and remote columns (handles composite keys).
+        # ORM lookups use mapped attribute keys; secondary table columns are
+        # referenced by their column keys on the secondary table itself.
         if relation_prop.secondary is not None:
-            self.local_cols = [
-                lp.key
+            key_pairs = [
+                (relation_prop.parent.get_property_by_column(lp).key, rp.key)
                 for lp, rp in relation_prop.synchronize_pairs
-                if lp.key is not None
-            ]
-            self.remote_cols = [
-                rp.key
-                for lp, rp in relation_prop.synchronize_pairs
-                if rp.key is not None
+                if lp is not None and rp is not None and rp.key is not None
             ]
         else:
-            sorted_key_pairs = sorted(
+            key_pairs = [
                 (
-                    (lp.key, rp.key)
-                    for lp, rp in (relation_prop.local_remote_pairs or [])
-                    if lp.key is not None and rp.key is not None
-                ),
-                key=lambda pair: pair[0],
-            )
-            self.local_cols = [lk for lk, _ in sorted_key_pairs]
-            self.remote_cols = [rk for _, rk in sorted_key_pairs]
+                    relation_prop.parent.get_property_by_column(lp).key,
+                    relation_prop.mapper.get_property_by_column(rp).key,
+                )
+                for lp, rp in (relation_prop.local_remote_pairs or [])
+                if lp is not None and rp is not None
+            ]
+        key_pairs.sort(key=lambda pair: pair[0])
+        self.local_cols = [lk for lk, _ in key_pairs]
+        self.remote_cols = [rk for _, rk in key_pairs]
 
         self.secondary = relation_prop.secondary
 

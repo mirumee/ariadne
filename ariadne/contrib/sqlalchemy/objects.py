@@ -107,7 +107,10 @@ class SQLAlchemyObjectType(ObjectType):
             # Identify which column(s) on the current object connect it to the
             # target table. For a One-to-Many, this is usually a Foreign Key.
             local_relation_columns = sorted(
-                c.key for c in relation.local_columns if c.key is not None
+                attr_key
+                for col in relation.local_columns
+                if (attr_key := relation.parent.get_property_by_column(col).key)
+                is not None
             )
 
             # Extract the actual database values from this specific object instance.

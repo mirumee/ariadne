@@ -21,5 +21,4 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 ### Fixed
 
 - Enum values passed in variables no longer fail with `TypeError: patched_parse_value() takes 1 positional argument but 2 were given` on graphql-core 3.2.14 and later.
-
-
+- Query cost validation now uses the length of list and tuple arguments named in `multipliers`. Queries that previously passed may exceed `maximum_cost` after upgrading; review affected query costs and thresholds before deployment.

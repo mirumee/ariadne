@@ -9,6 +9,8 @@ schema = make_executable_schema(
     """
     type Query {
         hello: String!
+        notNull: String!
+        echo(text: String!): String
     }
     """
 )
@@ -65,6 +67,32 @@ def test_execute_graphql_query_on_post_request():
             "hello": "Hello Flask!",
         },
     }
+
+
+def test_execution_error_nulling_data_returns_200_status_code():
+    response = client.post("/graphql", json={"query": "{ notNull }"})
+    assert response.status_code == HTTPStatus.OK
+    assert response.json["data"] is None
+    assert response.json["errors"][0]["path"] == ["notNull"]
+
+
+def test_variable_coercion_error_returns_400_status_code():
+    response = client.post(
+        "/graphql",
+        json={
+            "query": "query Echo($text: String!) { echo(text: $text) }",
+            "variables": {"text": 1},
+        },
+    )
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json["errors"]
+
+
+def test_validation_error_returns_400_status_code():
+    response = client.post("/graphql", json={"query": "{ unknownField }"})
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert "data" not in response.json
+    assert response.json["errors"]
 
 
 def test_return_api_explorer_on_get_request():

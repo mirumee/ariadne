@@ -6,10 +6,6 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 
 ## Unreleased
 
-### Fixed
-
-- Query cost validation now uses the length of list and tuple arguments named in `multipliers`. Queries that previously passed may exceed `maximum_cost` after upgrading; review affected query costs and thresholds before deployment.
-
 ### Security
 
 - Limit the number of subscriptions active at the same time on a single websocket connection in `GraphQLTransportWSHandler` and `GraphQLWSHandler`. The default limit is `100` and can be changed with the new `max_subscriptions_per_connection` option (`None` disables it). Subscriptions over the limit are rejected with an `error` message for that operation.
@@ -18,6 +14,11 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 
 ### Changed
 
+- `graphql` and `graphql_sync` now return `True` as the first item of the result tuple whenever the operation was executed, including when an error in a non-null field propagated up and set `data` to `null`. Previously `success` was `False` in that case, so the ASGI and WSGI apps, and integrations that map `success` to the HTTP status (`200 if success else 400`), returned `400 Bad Request` even though the resolvers ran. Those responses now use `200 OK`, as the GraphQL-over-HTTP specification recommends for execution errors. Requests rejected before execution still return `False` and `400`: invalid request data, syntax errors, validation errors, a missing or unknown operation, and variables that can't be coerced. The response body is unchanged.
 - `GraphQLWSHandler`: subscriptions that complete on their own are removed from the connection's active operations, and `on_complete` is called for them right away instead of when the client disconnects.
 - `Operation` dataclass has a new optional `task` field with the `asyncio.Task` sending the operation's results.
 
+### Fixed
+
+- Enum values passed in variables no longer fail with `TypeError: patched_parse_value() takes 1 positional argument but 2 were given` on graphql-core 3.2.14 and later.
+- Query cost validation now uses the length of list and tuple arguments named in `multipliers`. Queries that previously passed may exceed `maximum_cost` after upgrading; review affected query costs and thresholds before deployment.

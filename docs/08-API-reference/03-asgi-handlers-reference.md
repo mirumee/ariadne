@@ -334,8 +334,10 @@ async def create_json_response(
 Creates JSON response from GraphQL's query result.
 
 Returns Starlette's `JSONResponse` instance that's also compatible
-with FastAPI. If `success` is `True`, response's status code is 200.
-Status code 400 is used otherwise.
+with FastAPI. If `success` is `True` (the operation was executed, even
+if execution errors occurred) or the result contains non-null 'data',
+response's status code is 200. Status code 400 is used otherwise, for
+requests rejected before execution.
 
 
 ##### Required arguments
@@ -344,7 +346,7 @@ Status code 400 is used otherwise.
 
 `result`: a JSON-serializable `dict` with query result.
 
-`success`: a `bool` specifying if
+`success`: a `bool` specifying if the operation was executed.
 
 
 #### `handle_not_allowed_method`

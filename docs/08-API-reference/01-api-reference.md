@@ -2577,7 +2577,11 @@ Execute GraphQL query asynchronously.
 
 Returns a tuple with two items:
 
-`bool`: `True` when no errors occurred, `False` otherwise.
+`bool`: `True` when the operation was executed, even if execution errors
+occurred (for example, a resolver raised an error and `data` is partial
+or `null`). `False` when the request was rejected before execution: it
+is not valid, the query can't be parsed or fails validation, an
+operation can't be selected or variables can't be coerced.
 
 `dict`: an JSON-serializable `dict` with query result
 (defining either `data`, `error`, or both keys) that should be returned to
@@ -2676,7 +2680,11 @@ Execute GraphQL query synchronously.
 
 Returns a tuple with two items:
 
-`bool`: `True` when no errors occurred, `False` otherwise.
+`bool`: `True` when the operation was executed, even if execution errors
+occurred (for example, a resolver raised an error and `data` is partial
+or `null`). `False` when the request was rejected before execution: it
+is not valid, the query can't be parsed or fails validation, an
+operation can't be selected or variables can't be coerced.
 
 `dict`: an JSON-serializable `dict` with query result
 (defining either `data`, `error`, or both keys) that should be returned to

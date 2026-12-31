@@ -20,6 +20,7 @@ For released versions, see the [Releases](https://github.com/mirumee/ariadne/rel
 
 ### Fixed
 
+- `decode_global_id` now only splits on the first colon, so global IDs whose ID part contains colons round-trip correctly, and IDs without a separator raise `ValueError` instead of `TypeError`.
 - Enum values passed in variables no longer fail with `TypeError: patched_parse_value() takes 1 positional argument but 2 were given` on graphql-core 3.2.14 and later.
 
 

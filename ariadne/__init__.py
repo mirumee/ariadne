@@ -3,7 +3,10 @@ from .enums_default_values import (
     repair_schema_default_enum_values,
     validate_schema_default_enum_values,
 )
-from .executable_schema import make_executable_schema
+from .executable_schema import (
+    make_executable_schema,
+    validate_root_resolvers_are_set,
+)
 from .extensions import ExtensionManager
 from .file_uploads import combine_multipart_data, upload_scalar
 from .format_error import (
@@ -76,5 +79,6 @@ __all__ = [
     "type_implements_interface",
     "unwrap_graphql_error",
     "upload_scalar",
+    "validate_root_resolvers_are_set",
     "validate_schema_default_enum_values",
 ]

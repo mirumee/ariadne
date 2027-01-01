@@ -13,6 +13,7 @@ from .enums_default_values import (
     repair_schema_default_enum_values,
     validate_schema_default_enum_values,
 )
+from .resolvers import is_default_resolver
 from .schema_names import SchemaNameConverter, convert_schema_names
 from .schema_visitor import SchemaDirectiveVisitor
 from .types import SchemaBindable
@@ -396,3 +397,75 @@ def flatten_bindables(
             new_bindables.append(bindable)
 
     return new_bindables
+
+
+def validate_root_resolvers_are_set(schema: GraphQLSchema) -> None:
+    """Raise `ValueError` if any field on root GraphQL types has no custom resolver.
+
+    Checks fields on the schema's root operation types (`Query`, `Mutation`,
+    and `Subscription`, including custom root type names defined via a
+    `schema { ... }` block).
+
+    For `Query` and `Mutation` fields, a resolver is considered missing when
+    `is_default_resolver(field.resolve)` is `True` (i.e. `None`,
+    `graphql.default_field_resolver`, or an alias resolver created by
+    `resolve_to` / `convert_names_case=True`).
+
+    For `Subscription` fields, a subscriber (source function) is considered
+    missing when `is_default_resolver(field.subscribe)` is `True`.
+
+    # Required arguments
+
+    `schema`: a `GraphQLSchema` instance to validate.
+
+    # Example
+
+    ```python
+    from ariadne import (
+        QueryType,
+        make_executable_schema,
+        validate_root_resolvers_are_set,
+    )
+
+    query = QueryType()
+
+
+    @query.field("hello")
+    def resolve_hello(*_):
+        return "Hello world!"
+
+
+    schema = make_executable_schema(
+        \"\"\"
+        type Query {
+            hello: String!
+        }
+        \"\"\",
+        query,
+    )
+
+    validate_root_resolvers_are_set(schema)
+    ```
+    """
+    missing_resolvers: list[str] = []
+
+    root_types = (
+        (schema.query_type, False),
+        (schema.mutation_type, False),
+        (schema.subscription_type, True),
+    )
+
+    for root_type, is_subscription in root_types:
+        if root_type is None:
+            continue
+
+        for field_name, field in root_type.fields.items():
+            resolver = field.subscribe if is_subscription else field.resolve
+            if is_default_resolver(resolver):
+                missing_resolvers.append(f"{root_type.name}.{field_name}")
+
+    if missing_resolvers:
+        fields = ", ".join(missing_resolvers)
+        raise ValueError(
+            f"Root resolvers are not set for the following fields: {fields}"
+        )

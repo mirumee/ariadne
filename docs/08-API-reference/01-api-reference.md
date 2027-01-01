@@ -3379,6 +3379,66 @@ schema = make_executable_schema(
 - - - - -
 
 
+## `validate_root_resolvers_are_set`
+
+```python
+def validate_root_resolvers_are_set(schema: GraphQLSchema) -> None:
+    ...
+```
+
+Raise `ValueError` if any field on root GraphQL types has no custom resolver.
+
+Checks fields on the schema's root operation types (`Query`, `Mutation`,
+and `Subscription`, including custom root type names defined via a
+`schema { ... }` block).
+
+For `Query` and `Mutation` fields, a resolver is considered missing when
+`is_default_resolver(field.resolve)` is `True` (i.e. `None`,
+`graphql.default_field_resolver`, or an alias resolver created by
+`resolve_to` / `convert_names_case=True`).
+
+For `Subscription` fields, a subscriber (source function) is considered
+missing when `is_default_resolver(field.subscribe)` is `True`.
+
+
+### Required arguments
+
+`schema`: a [`GraphQLSchema`](https://graphql-core-3.readthedocs.io/en/latest/modules/type.html#graphql.type.GraphQLSchema) instance to validate.
+
+
+### Example
+
+```python
+from ariadne import (
+    QueryType,
+    make_executable_schema,
+    validate_root_resolvers_are_set,
+)
+
+query = QueryType()
+
+
+@query.field("hello")
+def resolve_hello(*_):
+    return "Hello world!"
+
+
+schema = make_executable_schema(
+    """
+    type Query {
+        hello: String!
+    }
+    """,
+    query,
+)
+
+validate_root_resolvers_are_set(schema)
+```
+
+
+- - - - -
+
+
 ## `validate_schema_default_enum_values`
 
 ```python

@@ -14,10 +14,12 @@ from opentelemetry.trace import (  # type: ignore[import-untyped]
 )
 
 from ...types import ContextValue, Extension, Resolver
-from .utils import copy_args_for_tracing, format_path, should_trace
+from .utils import copy_args_for_tracing, format_path
+from .utils import should_trace as default_should_trace
 
 ArgFilter = Callable[[dict[str, Any], GraphQLResolveInfo], dict[str, Any]]
 RootSpanName = str | Callable[[ContextValue], str]
+TraceFilter = Callable[[GraphQLResolveInfo], bool]
 
 DEFAULT_OPERATION_NAME = "GraphQL Operation"
 
@@ -27,6 +29,7 @@ class OpenTelemetryExtension(Extension):
     _root_context: Context | None
     _root_span: Span
     _root_span_name: RootSpanName | None
+    _should_trace: TraceFilter
     _tracer: Tracer
 
     def __init__(
@@ -36,6 +39,7 @@ class OpenTelemetryExtension(Extension):
         arg_filter: ArgFilter | None = None,
         root_context: Context | None = None,
         root_span_name: RootSpanName | None = None,
+        should_trace: TraceFilter | None = None,
     ) -> None:
         if tracer:
             self._tracer = tracer
@@ -45,6 +49,9 @@ class OpenTelemetryExtension(Extension):
         self._arg_filter = arg_filter
         self._root_context = root_context
         self._root_span_name = root_span_name
+        self._should_trace = (
+            should_trace if should_trace is not None else default_should_trace
+        )
 
     def request_started(self, context: ContextValue):
         if self._root_span_name:
@@ -69,7 +76,7 @@ class OpenTelemetryExtension(Extension):
     def resolve(
         self, next_: Resolver, obj: Any, info: GraphQLResolveInfo, **kwargs
     ) -> Any:
-        if not should_trace(info):
+        if not self._should_trace(info):
             return next_(obj, info, **kwargs)
 
         graphql_path = ".".join(map(str, format_path(info.path)))
@@ -148,6 +155,7 @@ def opentelemetry_extension(
     arg_filter: ArgFilter | None = None,
     root_context: Context | None = None,
     root_span_name: RootSpanName | None = None,
+    should_trace: TraceFilter | None = None,
 ):
     return partial(
         OpenTelemetryExtension,
@@ -155,4 +163,5 @@ def opentelemetry_extension(
         arg_filter=arg_filter,
         root_context=root_context,
         root_span_name=root_span_name,
+        should_trace=should_trace,
     )

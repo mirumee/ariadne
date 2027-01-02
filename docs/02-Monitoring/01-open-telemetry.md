@@ -127,3 +127,29 @@ app = GraphQL(
     ),
 )
 ```
+
+
+### Filtering traced fields
+
+By default Ariadne traces resolvers using `ariadne.contrib.tracing.utils.should_trace`, which skips default resolvers and introspection fields. To exempt noisy custom resolvers or apply custom rules, pass a `should_trace` callable accepting `GraphQLResolveInfo` and returning a `bool`:
+
+```python
+from ariadne.contrib.tracing.opentelemetry import opentelemetry_extension
+from ariadne.contrib.tracing.utils import should_trace
+
+
+def custom_should_trace(info):
+    if info.parent_type.name == "User" and info.field_name == "fullName":
+        return False
+    return should_trace(info)
+
+
+app = GraphQL(
+    schema,
+    http_handler=GraphQLHTTPHandler(
+        extensions=[
+            opentelemetry_extension(should_trace=custom_should_trace),
+        ],
+    ),
+)
+```

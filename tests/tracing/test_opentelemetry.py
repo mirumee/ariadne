@@ -393,3 +393,58 @@ def test_resolver_args_with_uploaded_files_from_wsgi_are_copied_for_tracing():
             ],
         },
     } == result
+
+
+@pytest.mark.asyncio
+async def test_opentelemetry_extension_skips_field_with_custom_should_trace(
+    async_schema, start_as_current_span_mock
+):
+    seen_fields = []
+
+    def custom_should_trace(info):
+        seen_fields.append(info.field_name)
+        return info.field_name != "hello"
+
+    _, result = await graphql(
+        async_schema,
+        {"query": '{ status hello(name: "Bob") }'},
+        extensions=[opentelemetry_extension(should_trace=custom_should_trace)],
+    )
+
+    assert result == {"data": {"hello": "Hello, Bob!", "status": True}}
+    assert seen_fields == ["status", "hello"]
+    traced_names = [c.args[0] for c in start_as_current_span_mock.call_args_list]
+    assert "status" in traced_names
+    assert "hello" not in traced_names
+
+
+def test_opentelemetry_extension_uses_custom_should_trace_in_sync_context(
+    schema, start_as_current_span_mock
+):
+    def custom_should_trace(info):
+        return info.field_name != "status"
+
+    _, result = graphql_sync(
+        schema,
+        {"query": '{ status hello(name: "Bob") }'},
+        extensions=[opentelemetry_extension(should_trace=custom_should_trace)],
+    )
+
+    assert result == {"data": {"hello": "Hello, Bob!", "status": True}}
+    traced_names = [c.args[0] for c in start_as_current_span_mock.call_args_list]
+    assert "hello" in traced_names
+    assert "status" not in traced_names
+
+
+def test_opentelemetry_extension_should_trace_none_uses_default(
+    schema, start_as_current_span_mock
+):
+    _, result = graphql_sync(
+        schema,
+        {"query": "{ status }"},
+        extensions=[lambda: OpenTelemetryExtension(should_trace=None)],
+    )
+
+    assert result == {"data": {"status": True}}
+    traced_names = [c.args[0] for c in start_as_current_span_mock.call_args_list]
+    assert "status" in traced_names

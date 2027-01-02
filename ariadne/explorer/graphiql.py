@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 from .default_query import escape_default_query
@@ -5,6 +6,18 @@ from .explorer import Explorer
 from .template import read_template, render_template
 
 GRAPHIQL_HTML = read_template("graphiql.html")
+
+_RESERVED_GRAPHIQL_OPTIONS = {"fetcher", "plugins"}
+
+
+def _serialize_graphiql_options(options: dict[str, Any]) -> str:
+    return (
+        json.dumps(options)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
 
 DEFAULT_QUERY = """#
 # GraphiQL is an in -browser tool for writing, validating, and
@@ -46,7 +59,16 @@ class ExplorerGraphiQL(Explorer):
         explorer_plugin: bool = False,
         default_query: str = DEFAULT_QUERY,
         subscription_url: str = "",
+        graphiql_options: dict[str, Any] | None = None,
     ) -> None:
+        options = dict(graphiql_options or {})
+        reserved_options = _RESERVED_GRAPHIQL_OPTIONS.intersection(options)
+        if reserved_options:
+            reserved = ", ".join(sorted(reserved_options))
+            raise ValueError(
+                f"graphiql_options cannot set reserved option(s): {reserved}"
+            )
+
         self.parsed_html = render_template(
             GRAPHIQL_HTML,
             {
@@ -54,6 +76,7 @@ class ExplorerGraphiQL(Explorer):
                 "enable_explorer_plugin": explorer_plugin,
                 "default_query": escape_default_query(default_query),
                 "subscription_url": subscription_url,
+                "graphiql_options": _serialize_graphiql_options(options),
             },
         )
 

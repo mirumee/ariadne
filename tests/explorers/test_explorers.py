@@ -36,6 +36,38 @@ def test_graphiql_explorer_with_custom_subscription_url(snapshot):
     assert snapshot == explorer.html(None)
 
 
+def test_graphiql_explorer_includes_custom_options(snapshot):
+    explorer = ExplorerGraphiQL(
+        graphiql_options={
+            "defaultEditorToolsVisibility": "variables",
+            "isHeadersEditorEnabled": False,
+            "defaultTheme": "dark",
+            "initialQuery": "query { test }",
+        }
+    )
+    assert snapshot == explorer.html(None)
+
+
+def test_graphiql_explorer_escapes_options_for_script_context():
+    explorer = ExplorerGraphiQL(
+        graphiql_options={
+            "initialHeaders": '{"x": "</script><script>alert(1)</script>&"}',
+        }
+    )
+    html = explorer.html(None)
+    assert "</script><script>alert(1)</script>" not in html
+    assert (
+        "\\u003c/script\\u003e\\u003cscript\\u003ealert(1)\\u003c/script\\u003e\\u0026"
+        in html
+    )
+
+
+@pytest.mark.parametrize("option", ["fetcher", "plugins"])
+def test_graphiql_explorer_rejects_reserved_options(option):
+    with pytest.raises(ValueError, match=f"reserved option.*{option}"):
+        ExplorerGraphiQL(graphiql_options={option: "value"})
+
+
 def test_playground_explorer_produces_html(snapshot):
     explorer = ExplorerPlayground()
     assert snapshot == explorer.html(None)

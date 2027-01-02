@@ -89,15 +89,17 @@
       {% if enable_explorer_plugin %}
       const plugins = [explorerPlugin()];
       {% endif %}
+      const graphiqlOptions = {% raw graphiql_options %};
 
       function AriadneGraphiQL() {
         return React.createElement(GraphiQL, {
+          defaultEditorToolsVisibility: true,
+          initialQuery: '{% raw default_query %}',
+          ...graphiqlOptions,
           fetcher,
           {% if enable_explorer_plugin %}
           plugins,
           {% endif %}
-          defaultEditorToolsVisibility: true,
-          initialQuery: '{% raw default_query %}',
         });
       }
 

@@ -25,6 +25,7 @@ Default GraphQL explorer in Ariadne since 0.17 release.
 - `default_query: str = "..."` - Default content of editor area.
 - `explorer_plugin: bool = False` - Enables [GraphQL Explorer plugin](https://www.youtube.com/watch?v=8DmtCPX4tdo&nounroll=1).
 - `subscription_url: str = ""` - URL to use by GraphQL subscription connections. Defaults to current URL, but with `http` protocol replaced with `ws`.
+- `graphiql_options: Optional[Dict[str, Any]] = None` - JSON-serializable [GraphiQL component props](https://graphiql-test.netlify.app/typedoc/modules/graphiql.html#graphiqlprops) passed to the rendered `GraphiQL` component, for example `{"defaultEditorToolsVisibility": "variables", "isHeadersEditorEnabled": False, "defaultTheme": "dark"}`. These options override the defaults for `defaultEditorToolsVisibility` and `initialQuery` (which can also be set with `default_query`). The `fetcher` and `plugins` props are managed by Ariadne and cannot be set through this option. Function props are not supported because options are serialized to JSON.
 
 
 ## Apollo Sandbox
